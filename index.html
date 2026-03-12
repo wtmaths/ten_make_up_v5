@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>湊十方塊</title>
+<style>
+    :root {
+        --block-size: 70px;
+        --cols: 6;
+        --rows: 8;
+    }
+    body {
+        margin: 0;
+        padding: 20px 0;
+        background: #f4f6f9;
+        font-family: 'Helvetica Neue', Arial, 'PingFang HK', sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        color: #333;
+        /* 防止 iPad 滑動網頁與文字反白 */
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+    h1 {
+        margin: 0 0 10px 0;
+        color: #2c3e50;
+    }
+    .game-panel {
+        width: calc(var(--block-size) * var(--cols));
+        margin-bottom: 15px;
+    }
+    .status-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 10px;
+    }
+    .auto-mode-badge {
+        font-size: 14px;
+        font-weight: bold;
+        color: #27ae60;
+        background: #e8f8f5;
+        padding: 5px 12px;
+        border-radius: 15px;
+        border: 1px solid #a3e4d7;
+    }
+    .score-display {
+        font-size: 24px;
+        font-weight: bold;
+        color: #e74c3c;
+        background: #fff;
+        padding: 5px 20px;
+        border-radius: 20px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    .controls {
+        display: flex;
+        gap: 10px;
+    }
+    .btn {
+        flex: 1;
+        padding: 10px 0;
+        font-size: 16px;
+        font-weight: bold;
+        border: 2px solid #bdc3c7;
+        border-radius: 8px;
+        background: #ecf0f1;
+        color: #7f8c8d;
+        cursor: pointer;
+        transition: all 0.2s;
+        /* 取消按鈕點擊反白 */
+        -webkit-tap-highlight-color: transparent;
+    }
+    .btn:hover { background: #e0e6ed; }
+    .btn.active {
+        background: #3498db;
+        border-color: #2980b9;
+        color: white;
+    }
+    #game-board {
+        width: calc(var(--block-size) * var(--cols));
+        height: calc(var(--block-size) * var(--rows));
+        background: #e2e8f0;
+        position: relative;
+        border-radius: 8px;
+        border: 4px solid #94a3b8;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        overflow: hidden;
+        touch-action: none;
+    }
+    .block {
+        width: calc(var(--block-size) - 4px);
+        height: calc(var(--block-size) - 4px);
+        position: absolute;
+        border-radius: 8px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        font-size: 32px;
+        font-weight: 900;
+        color: white;
+        cursor: grab;
+        /* 加入動畫，cubic-bezier 讓降落時有輕微彈跳感 */
+        transition: top 0.4s cubic-bezier(0.34, 1.3, 0.64, 1), left 0.2s ease, transform 0.1s;
+        box-shadow: 0 4px 0 rgba(0,0,0,0.15);
+        z-index: 10;
+        touch-action: none;
+    }
+    .block.dragging {
+        cursor: grabbing;
+        /* 拖曳時透過 JS 關閉 transition，避免跟手卡頓 */
+        z-index: 100;
+        transform: scale(1.1);
+        box-shadow: 0 15px 25px rgba(0,0,0,0.3);
+    }
+    .block.hint {
+        animation: pulse 1s infinite alternate;
+        border: 3px solid #f1c40f;
+        box-sizing: border-box;
+    }
+    @keyframes pulse {
+        0% { transform: scale(1); filter: brightness(1); }
+        100% { transform: scale(1.1); filter: brightness(1.2); box-shadow: 0 0 15px #f1c40f; }
+    }
+    .screen {
+        position: absolute;
+        top: 0; left: 0; right: 0; bottom: 0;
+        background: rgba(30, 41, 59, 0.95);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        z-index: 200;
+        color: white;
+    }
+    .screen.hidden { display: none; }
+    .screen h2 { font-size: 36px; margin: 0 0 20px 0; color: #f1c40f; }
+    .start-btn {
+        padding: 15px 40px;
+        font-size: 24px;
+        font-weight: bold;
+        background: #2ecc71;
+        border: none;
+        border-radius: 30px;
+        color: white;
+        cursor: pointer;
+        box-shadow: 0 5px 0 #27ae60;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .start-btn:active { transform: translateY(5px); box-shadow: none; }
+    .floating-text {
+        position: absolute;
+        color: #f1c40f;
+        font-size: 28px;
+        font-weight: bold;
+        text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        pointer-events: none;
+        z-index: 150;
+        animation: floatUp 1s ease-out forwards;
+    }
+    @keyframes floatUp {
+        0% { transform: translateY(0) scale(1); opacity: 1; }
+        100% { transform: translateY(-50px) scale(1.2); opacity: 0; }
+    }
+    .bomb-effect {
+        position: absolute;
+        width: 100%;
+        height: var(--block-size);
+        background: rgba(231, 76, 60, 0.5);
+        z-index: 50;
+        animation: flashRow 0.5s ease-out forwards;
+        pointer-events: none;
+    }
+    @keyframes flashRow {
+        0% { transform: scaleY(1); opacity: 1; }
+        100% { transform: scaleY(0); opacity: 0; }
+    }
+</style>
+</head>
+<body>
+
+<h1>湊十方塊</h1>
+
+<div class="game-panel">
+    <div class="status-bar">
+        <div class="auto-mode-badge" id="mode-badge">⚙️ 自動難度: 開啟</div>
+        <div class="score-display">分數: <span id="score">0</span></div>
+    </div>
+    <div class="controls">
+        <button class="btn" id="btn-slow" onclick="setSpeed(4000, true)">慢 (4秒)</button>
+        <button class="btn active" id="btn-normal" onclick="setSpeed(3000, true)">中 (3秒)</button>
+        <button class="btn" id="btn-fast" onclick="setSpeed(2000, true)">快 (2秒)</button>
+    </div>
+</div>
+
+<div id="game-board">
+    <div id="start-screen" class="screen">
+        <h2>湊十方塊</h2>
+        <p style="text-align:center; line-height:1.6; margin-bottom: 30px;">
+            拖曳數字相加等於 10 即可消除<br>
+            滿7次消除產生炸彈 💣<br>
+            畫面上少於2個方塊觸發清盤獎勵！
+        </p>
+        <button class="start-btn" onclick="startGame()">開始遊戲</button>
+    </div>
+    <div id="game-over-screen" class="screen hidden">
+        <h2>遊戲結束</h2>
+        <p style="font-size: 20px;">最終分數</p>
+        <p id="final-score" style="font-size: 48px; font-weight: bold; color: #e74c3c; margin: 10px 0 30px 0;">0</p>
+        <button class="start-btn" onclick="startGame()">再玩一次</button>
+    </div>
+</div>
+
+<script>
+    // --- 遊戲核心常數與變數 ---
+    const COLS = 6;
+    const ROWS = 8;
+    const BLOCK_SIZE = 70;
+    const COLORS = {1:'#FF595E', 2:'#FF924C', 3:'#FFCA3A', 4:'#8AC926', 5:'#52A675', 6:'#1982C4', 7:'#4267AC', 8:'#6A4C93', 9:'#D361B0', '💣':'#333'};
+
+    let grid = Array.from({length: COLS}, () => []);
+    let score = 0, matchCount = 0, currentCombo = 0, lastMatchTime = 0;
+    let spawnSpeed = 3000, isAutoMode = true;
+    let fastStreak = 0, slowStreak = 0, idleSeconds = 0;
+    let isGameOver = true, isSpawningExtra = false;
+    let gameLoopInterval, systemInterval;
+    let hintBlocks = [];
+
+    const boardEl = document.getElementById('game-board');
+    const scoreEl = document.getElementById('score');
+
+    // --- 初始化與開始遊戲 ---
+    function startGame() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('game-over-screen').classList.add('hidden');
+
+        const blocks = boardEl.querySelectorAll('.block, .floating-text, .bomb-effect');
+        blocks.forEach(b => b.remove());
+
+        grid = Array.from({length: COLS}, () => []);
+        score = 0; matchCount = 0; currentCombo = 0; lastMatchTime = Date.now();
+        isGameOver = false; isSpawningExtra = false;
+        fastStreak = 0; slowStreak = 0; idleSeconds = 0;
+
+        updateScore(0);
+        setSpeed(3000, false);
+
+        // 初始生成4行，帶有從上掉落的動畫
+        spawnRows(4, true);
+
+        if(systemInterval) clearInterval(systemInterval);
+        systemInterval = setInterval(systemCheck, 1000);
+    }
+
+    // --- 難度控制 ---
+    function setSpeed(ms, isManual) {
+        spawnSpeed = ms;
+        if(isManual) {
+            isAutoMode = false;
+            document.getElementById('mode-badge').innerText = '手動難度';
+            document.getElementById('mode-badge').style.color = '#e74c3c';
+            document.getElementById('mode-badge').style.background = '#fdedec';
+        } else {
+            isAutoMode = true;
+            document.getElementById('mode-badge').innerText = '⚙️ 自動難度: 開啟';
+            document.getElementById('mode-badge').style.color = '#27ae60';
+            document.getElementById('mode-badge').style.background = '#e8f8f5';
+        }
+
+        document.getElementById('btn-slow').classList.toggle('active', ms === 4000);
+        document.getElementById('btn-normal').classList.toggle('active', ms === 3000);
+        document.getElementById('btn-fast').classList.toggle('active', ms === 2000);
+
+        if(gameLoopInterval) clearInterval(gameLoopInterval);
+        if(!isGameOver) gameLoopInterval = setInterval(spawnSingleBlock, spawnSpeed);
+    }
+
+    // --- 遊戲系統監控 (安全網與提示) ---
+    function systemCheck() {
+        if(isGameOver) return;
+
+        let maxHeight = Math.max(...grid.map(col => col.length));
+        if(maxHeight >= 7) {
+            let pair = findTenPair();
+            if(pair) {
+                executeMatch(pair[0], pair[1], true);
+                resetIdle();
+                return;
+            }
+        }
+
+        idleSeconds++;
+        if(idleSeconds >= 4) {
+            let pair = findTenPair();
+            if(pair) {
+                pair[0].el.classList.add('hint');
+                pair[1].el.classList.add('hint');
+                hintBlocks = [pair[0], pair[1]];
+            }
+            if(isAutoMode) {
+                slowStreak++;
+                if(slowStreak >= 4 && spawnSpeed < 4000) {
+                    setSpeed(spawnSpeed + 1000, false);
+                    slowStreak = 0;
+                }
+            }
+        }
+    }
+
+    function resetIdle() {
+        idleSeconds = 0;
+        hintBlocks.forEach(b => b.el && b.el.classList.remove('hint'));
+        hintBlocks = [];
+    }
+
+    function findTenPair() {
+        let all = [];
+        for(let c=0; c<COLS; c++) {
+            for(let r=0; r<grid[c].length; r++) {
+                if(!grid[c][r].el.classList.contains('dragging')) all.push(grid[c][r]);
+            }
+        }
+        for(let i=0; i<all.length; i++) {
+            for(let j=i+1; j<all.length; j++) {
+                if(all[i].val + all[j].val === 10) return [all[i], all[j]];
+            }
+        }
+        return null;
+    }
+
+    // --- 生成與佈局邏輯 ---
+    function spawnRows(numRows, animateFromTop) {
+        let vals = [];
+        let delayTime = 50; // 用於創造逐行掉落的層次感
+
+        for(let r=0; r<numRows; r++) {
+            for(let c=0; c<COLS; c++) {
+                if(vals.length === 0) {
+                    for(let i=0; i<COLS; i+=2) {
+                        let v = Math.floor(Math.random() * 9) + 1;
+                        vals.push(v);
+                        if(vals.length <= COLS) vals.push(10 - v);
+                    }
+                    vals.sort(() => Math.random() - 0.5);
+                }
+
+                let val = vals.pop();
+                createBlock(c, val, animateFromTop, delayTime);
+            }
+            delayTime += 120; // 每一行比上一行晚掉落 120ms
+        }
+    }
+
+    function spawnSingleBlock() {
+        if(isGameOver || isSpawningExtra) return;
+
+        let minHeight = Math.min(...grid.map(col => col.length));
+        let validCols = [];
+        for(let c=0; c<COLS; c++) {
+            if(grid[c].length <= minHeight + 1 && grid[c].length < ROWS) validCols.push(c);
+        }
+        if(validCols.length === 0) {
+            for(let c=0; c<COLS; c++) if(grid[c].length < ROWS) validCols.push(c);
+        }
+        if(validCols.length === 0) { endGame(); return; }
+
+        let targetC = validCols[Math.floor(Math.random() * validCols.length)];
+
+        let needed = [];
+        for(let c=0; c<COLS; c++) {
+            for(let r=0; r<grid[c].length; r++) {
+                if(typeof grid[c][r].val === 'number') needed.push(10 - grid[c][r].val);
+            }
+        }
+        let val;
+        if(needed.length > 0 && Math.random() < 0.85) val = needed[Math.floor(Math.random() * needed.length)];
+        else val = Math.floor(Math.random() * 9) + 1;
+
+        createBlock(targetC, val, true, 50); // 單一生成從上方掉落
+    }
+
+    function createBlock(c, val, dropFromTop, dropDelay = 50) {
+        let block = { val: val, c: c, r: grid[c].length, el: document.createElement('div') };
+        block.el.className = 'block';
+        block.el.innerText = val;
+        block.el.style.backgroundColor = COLORS[val];
+
+        // 設定初始座標
+        block.el.style.left = (c * BLOCK_SIZE + 2) + 'px';
+        if(dropFromTop) {
+            // 從畫面最頂端 (隱藏區域) 出發
+            block.el.style.top = '-70px';
+        } else {
+            // 直接出現在原地
+            block.el.style.top = ((ROWS - 1 - block.r) * BLOCK_SIZE + 2) + 'px';
+        }
+
+        boardEl.appendChild(block.el);
+        grid[c].push(block);
+
+        // 強制瀏覽器重繪 (Reflow)，讓 CSS 知道初始位置，後續的 top 變更才會觸發 transition 動畫
+        block.el.getBoundingClientRect();
+
+        if(dropFromTop) {
+            setTimeout(() => {
+                updateBlockPos(block);
+            }, dropDelay);
+        }
+
+        bindDragEvents(block);
+    }
+
+    function updateBlockPos(block) {
+        if(!block || !block.el) return;
+        block.el.style.left = (block.c * BLOCK_SIZE + 2) + 'px';
+        block.el.style.top = ((ROWS - 1 - block.r) * BLOCK_SIZE + 2) + 'px';
+    }
+
+    function refreshGrid() {
+        for(let c=0; c<COLS; c++) {
+            for(let r=0; r<grid[c].length; r++) {
+                grid[c][r].c = c;
+                grid[c][r].r = r;
+                updateBlockPos(grid[c][r]);
+            }
+        }
+    }
+
+    // --- 核心操作與判定 (解決 iPad 拖曳卡頓) ---
+    function bindDragEvents(block) {
+        let el = block.el;
+        let startX, startY, origLeft, origTop;
+
+        // 使用 pointerdown 以支援滑鼠與所有觸控裝置
+        el.addEventListener('pointerdown', (e) => {
+            if(isGameOver) return;
+            resetIdle();
+            e.preventDefault();
+
+            let now = Date.now();
+            if(now - lastMatchTime < 3000 && isAutoMode) {
+                fastStreak++;
+                if(fastStreak >= 5 && spawnSpeed > 2000) { setSpeed(spawnSpeed - 1000, false); fastStreak = 0; }
+            } else { fastStreak = 0; }
+
+            // 【關鍵修復】：拖曳時透過 JS 強制關閉動畫，避免 CSS transition 與游標跟隨產生卡頓衝突
+            el.style.transition = 'none';
+            el.classList.add('dragging');
+
+            // 讓該方塊捕獲所有後續游標/觸控事件，即便手指稍微滑出方塊邊界也不會斷開
+            try { el.setPointerCapture(e.pointerId); } catch(err){}
+
+            origLeft = parseFloat(el.style.left) || 0;
+            origTop = parseFloat(el.style.top) || 0;
+            startX = e.clientX;
+            startY = e.clientY;
+        });
+
+        el.addEventListener('pointermove', (e) => {
+            if(!el.classList.contains('dragging')) return;
+            e.preventDefault();
+            let dx = e.clientX - startX;
+            let dy = e.clientY - startY;
+            // 直接更新絕對定位
+            el.style.left = (origLeft + dx) + 'px';
+            el.style.top = (origTop + dy) + 'px';
+        });
+
+        function handlePointerEnd(e) {
+            if(!el.classList.contains('dragging')) return;
+            el.classList.remove('dragging');
+            // 【關鍵修復】：放下時恢復動畫，讓方塊能平滑彈回原位
+            el.style.transition = ''; 
+            try { el.releasePointerCapture(e.pointerId); } catch(err){}
+            resetIdle();
+
+            let rect = boardEl.getBoundingClientRect();
+            let dropX = e.clientX - rect.left;
+            let dropY = e.clientY - rect.top;
+
+            let targetC = Math.floor(dropX / BLOCK_SIZE);
+            let targetR = ROWS - 1 - Math.floor(dropY / BLOCK_SIZE);
+
+            let targetBlock = null;
+            if(targetC >= 0 && targetC < COLS && targetR >= 0 && targetR < ROWS) {
+                targetBlock = grid[targetC].find(b => b.r === targetR);
+            }
+
+            if(targetBlock && targetBlock !== block) {
+                if(block.val === '💣' || targetBlock.val === '💣') {
+                    executeBomb(block, targetBlock);
+                } else if(block.val + targetBlock.val === 10) {
+                    executeMatch(block, targetBlock, false);
+                }
+            }
+
+            refreshGrid();
+            checkClearBoard();
+        }
+
+        el.addEventListener('pointerup', handlePointerEnd);
+        el.addEventListener('pointercancel', handlePointerEnd);
+    }
+
+    function executeMatch(b1, b2, isAutoSystem) {
+        matchCount++;
+        let isCreatingBomb = (matchCount % 7 === 0);
+
+        let now = Date.now();
+        if(now - lastMatchTime <= 5000 && !isAutoSystem) currentCombo++;
+        else currentCombo = 1;
+        lastMatchTime = now;
+
+        let pts = 10 + (currentCombo > 1 ? (currentCombo - 1) * 5 : 0);
+        updateScore(pts);
+
+        removeBlockFromGrid(b1);
+
+        if(isCreatingBomb) {
+            b2.val = '💣';
+            b2.el.innerText = '💣';
+            b2.el.style.backgroundColor = COLORS['💣'];
+            showText(b2.c * BLOCK_SIZE, (ROWS - 1 - b2.r) * BLOCK_SIZE, '炸彈出現!');
+        } else {
+            removeBlockFromGrid(b2);
+            let msg = currentCombo > 1 ? `x${currentCombo} 連擊!` : `+${pts}`;
+            showText(b2.c * BLOCK_SIZE, (ROWS - 1 - b2.r) * BLOCK_SIZE, msg);
+        }
+
+        refreshGrid();
+    }
+
+    function executeBomb(b1, b2) {
+        let rowToClear = b2.r;
+        removeBlockFromGrid(b1);
+
+        let cleared = 0;
+        for(let c=0; c<COLS; c++) {
+            let idx = grid[c].findIndex(b => b.r === rowToClear);
+            if(idx !== -1) {
+                grid[c][idx].el.remove();
+                grid[c].splice(idx, 1);
+                cleared++;
+            }
+        }
+
+        let effect = document.createElement('div');
+        effect.className = 'bomb-effect';
+        effect.style.top = ((ROWS - 1 - rowToClear) * BLOCK_SIZE) + 'px';
+        boardEl.appendChild(effect);
+        setTimeout(() => effect.remove(), 500);
+
+        updateScore(cleared * 10 + 20);
+        showText(b2.c * BLOCK_SIZE, (ROWS - 1 - rowToClear) * BLOCK_SIZE, 'BOOM!');
+    }
+
+    function removeBlockFromGrid(block) {
+        if(block.el) block.el.remove();
+        let idx = grid[block.c].indexOf(block);
+        if(idx !== -1) grid[block.c].splice(idx, 1);
+    }
+
+    function checkClearBoard() {
+        let total = grid.reduce((sum, col) => sum + col.length, 0);
+        if(total <= 2 && !isGameOver && !isSpawningExtra) {
+            isSpawningExtra = true;
+            updateScore(50);
+            showText(COLS * BLOCK_SIZE / 2 - 50, ROWS * BLOCK_SIZE / 2, '清盤! +50');
+
+            setTimeout(() => {
+                if(!isGameOver) {
+                    spawnRows(2, true); // 產生2行，從上方掉落
+                    isSpawningExtra = false;
+                }
+            }, 1000);
+        }
+    }
+
+    function updateScore(add) {
+        score += add;
+        scoreEl.innerText = score;
+    }
+
+    function showText(x, y, text) {
+        let div = document.createElement('div');
+        div.className = 'floating-text';
+        div.innerText = text;
+        div.style.left = x + 'px';
+        div.style.top = y + 'px';
+        boardEl.appendChild(div);
+        setTimeout(() => div.remove(), 1000);
+    }
+
+    function endGame() {
+        isGameOver = true;
+        clearInterval(gameLoopInterval);
+        clearInterval(systemInterval);
+        document.getElementById('final-score').innerText = score;
+        document.getElementById('game-over-screen').classList.remove('hidden');
+    }
+</script>
+</body>
+</html>
